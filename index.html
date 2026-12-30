@@ -77,10 +77,9 @@
     return a;
   }
   var lowPower = makeAudio("sounds/low_power.wav");
-  var beepBeep = makeAudio("sounds/beep-beep.wav");
   var bips = [];
-  for (var b = 0; b < 4; b++) bips.push(makeAudio("sounds/bip.wav"));
-  var bipIdx = 0, lastBip = 0;
+  for (var b = 0; b < 8; b++) bips.push(makeAudio("sounds/bip.wav"));
+  var bipIdx = 0, lastBip = 0, bipPending = 0, bipTimer = null;
 
   function play(a) {
     try {
@@ -90,11 +89,25 @@
       return p;
     } catch (e) { return null; }
   }
-  function bip() {
-    var now = Date.now();
-    if (now - lastBip < 120) return;
-    lastBip = now;
-    play(bips[bipIdx++ % bips.length]);
+  // um bip por nivel que sobe, no ritmo do dedo: rapido se arrastar
+  // rapido, devagar se devagar (limite tecnico de 30ms entre bips)
+  function bip(count) {
+    bipPending += count;
+    drainBips();
+  }
+  function drainBips() {
+    if (bipTimer) return;
+    var step = function () {
+      bipTimer = null;
+      if (bipPending <= 0) return;
+      var wait = 30 - (Date.now() - lastBip);
+      if (wait > 0) { bipTimer = setTimeout(step, wait); return; }
+      bipPending--;
+      lastBip = Date.now();
+      play(bips[bipIdx++ % bips.length]);
+      if (bipPending > 0) bipTimer = setTimeout(step, 30);
+    };
+    step();
   }
 
   // ---- estado ----
@@ -142,7 +155,7 @@
     if (audioUnlocked) return;
     audioUnlocked = true;
     // destrava os demais sons mudos dentro do gesto
-    [beepBeep].concat(bips).forEach(function (a) {
+    bips.forEach(function (a) {
       var vol = a.volume;
       a.volume = 0;
       var p = a.play();
@@ -159,7 +172,6 @@
   // ---- gesto: tocar parado nao faz nada; arrastar enche ----
   var dragging = false, dragStarted = false;
   var startX = 0, startY = 0, startLevel = RED, downTime = 0;
-  var beepPlayed = false;
   var lastTapUp = 0, lastTapWasShort = false;
 
   var stage = document.getElementById("stage");
@@ -169,7 +181,6 @@
     unlockAudio();
     dragging = true;
     dragStarted = false;
-    beepPlayed = false;
     startX = e.clientX; startY = e.clientY;
     startLevel = level;
     downTime = Date.now();
@@ -184,15 +195,15 @@
       if (Math.hypot(dx, dy) <= 10) return;   // tremida/toque: nada acontece, piscar continua
       dragStarted = true;
       if (blinking) stopBlink();
-      if (!beepPlayed && level < FULL) { beepPlayed = true; play(beepBeep); }
     }
     var span = Math.max(160, window.innerWidth * 0.75);
     var progress = Math.max(0, Math.min(1, dx / span));
     var target = Math.round(startLevel + progress * (FULL - startLevel));
     if (target > level) {
+      var climbed = target - level;
       level = target;
       show(level);
-      bip();
+      bip(climbed);   // bip-bip por nivel; cheio, depois disso silencio
     } else if (target < level && progress === 0) {
       // voltou o dedo ate o comeco: nao descarrega, fica onde encheu
     }

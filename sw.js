@@ -1,5 +1,5 @@
-// iCharger service worker v1 — cacheia pagina/sprites/icones; .wav passa direto pra rede.
-var CACHE = "icharger-v1";
+// iCharger service worker v2 — cacheia pagina/sprites/icones; .wav passa direto pra rede.
+var CACHE = "icharger-v2";
 var CORE = [
   "./",
   "./index.html",

@@ -31,13 +31,15 @@
   }
   #battery {
     position: relative;
-    width: min(88vw, calc(74vh * 1056 / 516));
+    /* caixa 104vw: a bateria visivel e ~88% do sprite (margem
+       transparente dos lados), entao visivel ~92vw sem cortar */
+    width: min(104vw, calc(74vh * 1056 / 516));
     aspect-ratio: 1056 / 516;
   }
   /* avisinho branco plugue -> raio da tela morta; espaco sempre
      reservado pra bateria nao pular quando ele aparece/some */
   #plug {
-    width: min(48vw, 63vh);
+    width: min(54vw, 63vh);
     aspect-ratio: 170 / 48;
     margin-top: 5vh;
     visibility: hidden;
@@ -263,9 +265,12 @@
         stopBlink();
       }
     }
-    var span = Math.max(140, window.innerWidth * 0.55);
+    var span = Math.max(120, window.innerWidth * 0.45);
     var progress = Math.max(0, Math.min(1, dx / span));
-    var target = Math.round(startLevel + progress * (FULL - startLevel));
+    // snap: perto do fim encosta e enche de vez (estagio 17),
+    // com bip dos niveis que faltam — nunca para no 16
+    var target = progress >= 0.85 ? FULL
+      : Math.round(startLevel + progress * (FULL - startLevel));
     if (target > level) {
       var climbed = target - level;
       level = target;

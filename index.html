@@ -74,16 +74,17 @@
     shown = idx;
   }
 
-  // ---- audio nativo (destrava no toque da entrada, sem WebAudio) ----
+  // ---- audio: low_power nativo; bip via WebAudio (sem o delay do play()) ----
   function makeAudio(src) {
     var a = new Audio(src);
     a.preload = "auto";
     return a;
   }
   var lowPower = makeAudio("sounds/low_power.wav");
+  // reserva: pool de <audio> so se WebAudio nao existir/falhar
   var bips = [];
   for (var b = 0; b < 8; b++) bips.push(makeAudio("sounds/bip.wav"));
-  var bipIdx = 0, lastBip = 0, bipPending = 0, bipTimer = null;
+  var bipIdx = 0;
 
   function play(a) {
     try {
@@ -93,24 +94,54 @@
       return p;
     } catch (e) { return null; }
   }
-  // um bip por nivel que sobe, no ritmo do dedo (limite tecnico 30ms)
-  function bip(count) {
-    bipPending += count;
-    drainBips();
+
+  // pre-busca os bytes do bip ao abrir; decodifica uma vez no toque
+  var bipBytes = null;
+  if (window.fetch) {
+    fetch("sounds/bip.wav").then(function (r) { return r.arrayBuffer(); })
+      .then(function (buf) { bipBytes = buf; })
+      .catch(function () {});
   }
-  function drainBips() {
-    if (bipTimer) return;
-    var step = function () {
-      bipTimer = null;
-      if (bipPending <= 0) return;
-      var wait = 30 - (Date.now() - lastBip);
-      if (wait > 0) { bipTimer = setTimeout(step, wait); return; }
-      bipPending--;
-      lastBip = Date.now();
-      play(bips[bipIdx++ % bips.length]);
-      if (bipPending > 0) bipTimer = setTimeout(step, 30);
+  var audioCtx = null, bipBuffer = null, bipDecoding = false;
+  function unlockAudio() {
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) { unlockBips(); return; }
+    try {
+      if (!audioCtx) audioCtx = new AC();
+      if (audioCtx.state === "suspended") audioCtx.resume();
+    } catch (e) { audioCtx = null; unlockBips(); return; }
+    if (bipBuffer || bipDecoding) return;
+    bipDecoding = true;
+    var decode = function (bytes) {
+      // copia: decodeAudioData consome o ArrayBuffer
+      audioCtx.decodeAudioData(bytes.slice(0), function (decoded) {
+        bipBuffer = decoded;
+        bipDecoding = false;
+      }, function () { bipDecoding = false; unlockBips(); });
     };
-    step();
+    if (bipBytes) decode(bipBytes);
+    else if (window.fetch) {
+      fetch("sounds/bip.wav").then(function (r) { return r.arrayBuffer(); })
+        .then(decode)
+        .catch(function () { bipDecoding = false; unlockBips(); });
+    } else { bipDecoding = false; unlockBips(); }
+  }
+
+  // um bip por nivel que sobe, imediato, no ritmo do dedo:
+  // sem throttle, sem fila — BufferSource start(0) na hora
+  function bip(count) {
+    for (var n = 0; n < count; n++) {
+      if (audioCtx && bipBuffer) {
+        try {
+          var src = audioCtx.createBufferSource();
+          src.buffer = bipBuffer;
+          src.connect(audioCtx.destination);
+          src.start(0);
+          continue;
+        } catch (e) { /* cai pra reserva */ }
+      }
+      play(bips[bipIdx++ % bips.length]);
+    }
   }
   function unlockBips() {
     bips.forEach(function (a) {
@@ -156,7 +187,7 @@
     // piscando na tela preta pura e faz o barulho de bateria acabando
     state = "dying";
     level = RED;
-    unlockBips();
+    unlockAudio();
     play(lowPower);
     startBlink();
     cancelDeath();

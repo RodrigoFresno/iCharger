@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>iCharger</title>
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="iCharger">
+<link rel="manifest" href="manifest-v5.webmanifest">
+<link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon-180-v5.png">
+<link rel="apple-touch-icon" sizes="167x167" href="assets/apple-touch-icon-167-v5.png">
+<link rel="apple-touch-icon" sizes="152x152" href="assets/apple-touch-icon-152-v5.png">
+<link rel="apple-touch-icon" sizes="120x120" href="assets/apple-touch-icon-120-v5.png">
+<link rel="icon" type="image/png" sizes="512x512" href="assets/icon512-v5.png">
+<style>
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: #000; overflow: hidden;
+    -webkit-user-select: none; user-select: none;
+    -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+    touch-action: none; overscroll-behavior: none;
+  }
+  #stage {
+    position: fixed; inset: 0; background: #000;
+    display: flex; align-items: center; justify-content: center;
+  }
+  #battery {
+    position: relative;
+    width: min(94vw, calc(94vh * 1056 / 516));
+    aspect-ratio: 1056 / 516;
+  }
+  #battery img {
+    position: absolute; inset: 0;
+    width: 100%; height: 100%;
+    display: block; visibility: hidden;
+    pointer-events: none; -webkit-user-drag: none;
+  }
+  #battery img.on { visibility: visible; }
+</style>
+</head>
+<body>
+<div id="stage"><div id="battery" aria-hidden="true"></div></div>
+<script>
+(function () {
+  "use strict";
+  var TOTAL = 17;          // BatteryBG_1..17
+  var RED = 2;             // indice do sprite vermelho quase vazio (BatteryBG_3)
+  var EMPTY = 0;           // BatteryBG_1
+  var FULL = TOTAL - 1;    // BatteryBG_17
+
+  var box = document.getElementById("battery");
+  var imgs = [];
+  for (var i = 1; i <= TOTAL; i++) {
+    var img = document.createElement("img");
+    img.src = "assets/battery-" + (i < 10 ? "0" + i : i) + ".png";
+    img.alt = "";
+    img.draggable = false;
+    box.appendChild(img);
+    imgs.push(img);
+  }
+
+  var shown = -1;
+  function show(idx) {
+    if (idx === shown) return;
+    if (shown >= 0) imgs[shown].classList.remove("on");
+    imgs[idx].classList.add("on");
+    shown = idx;
+  }
+
+  // ---- audio nativo (destrava no gesto, sem WebAudio) ----
+  function makeAudio(src) {
+    var a = new Audio(src);
+    a.preload = "auto";
+    return a;
+  }
+  var lowPower = makeAudio("sounds/low_power.wav");
+  var beepBeep = makeAudio("sounds/beep-beep.wav");
+  var bips = [];
+  for (var b = 0; b < 4; b++) bips.push(makeAudio("sounds/bip.wav"));
+  var bipIdx = 0, lastBip = 0;
+
+  function play(a) {
+    try {
+      a.currentTime = 0;
+      var p = a.play();
+      if (p && p.catch) p.catch(function () {});
+      return p;
+    } catch (e) { return null; }
+  }
+  function bip() {
+    var now = Date.now();
+    if (now - lastBip < 120) return;
+    lastBip = now;
+    play(bips[bipIdx++ % bips.length]);
+  }
+
+  // ---- estado ----
+  var level = RED;          // nivel atual (indice de sprite)
+  var blinking = true;
+  var blinkOn = true;
+  var blinkTimer = null;
+  var audioUnlocked = false;
+  var entrySoundPending = true;
+
+  function startBlink() {
+    blinking = true;
+    blinkOn = true;
+    show(level);
+    clearInterval(blinkTimer);
+    blinkTimer = setInterval(function () {
+      if (!blinking) return;
+      blinkOn = !blinkOn;
+      show(blinkOn ? level : EMPTY);
+    }, 650);
+  }
+  function stopBlink() {
+    blinking = false;
+    clearInterval(blinkTimer);
+    blinkTimer = null;
+    show(level);
+  }
+
+  function restart() {
+    level = RED;
+    startBlink();
+    play(lowPower);
+  }
+
+  // barulhinho de aviso ao entrar; se o iOS barrar, toca no primeiro toque
+  show(RED);
+  startBlink();
+  var attempt = play(lowPower);
+  if (attempt && attempt.then) {
+    attempt.then(function () { entrySoundPending = false; audioUnlocked = true; })
+           .catch(function () { /* fica pendente pro primeiro toque */ });
+  }
+
+  function unlockAudio() {
+    if (audioUnlocked) return;
+    audioUnlocked = true;
+    // destrava os demais sons mudos dentro do gesto
+    [beepBeep].concat(bips).forEach(function (a) {
+      var vol = a.volume;
+      a.volume = 0;
+      var p = a.play();
+      if (p && p.then) p.then(function () { a.pause(); a.currentTime = 0; a.volume = vol; })
+                        .catch(function () { a.volume = vol; });
+      else { a.pause(); a.volume = vol; }
+    });
+    if (entrySoundPending) {
+      entrySoundPending = false;
+      play(lowPower);
+    }
+  }
+
+  // ---- gesto: tocar parado nao faz nada; arrastar enche ----
+  var dragging = false, dragStarted = false;
+  var startX = 0, startY = 0, startLevel = RED, downTime = 0;
+  var beepPlayed = false;
+  var lastTapUp = 0, lastTapWasShort = false;
+
+  var stage = document.getElementById("stage");
+
+  stage.addEventListener("pointerdown", function (e) {
+    e.preventDefault();
+    unlockAudio();
+    dragging = true;
+    dragStarted = false;
+    beepPlayed = false;
+    startX = e.clientX; startY = e.clientY;
+    startLevel = level;
+    downTime = Date.now();
+  }, { passive: false });
+
+  stage.addEventListener("pointermove", function (e) {
+    if (!dragging) return;
+    e.preventDefault();
+    var dx = e.clientX - startX;
+    var dy = e.clientY - startY;
+    if (!dragStarted) {
+      if (Math.hypot(dx, dy) <= 10) return;   // tremida/toque: nada acontece, piscar continua
+      dragStarted = true;
+      if (blinking) stopBlink();
+      if (!beepPlayed && level < FULL) { beepPlayed = true; play(beepBeep); }
+    }
+    var span = Math.max(160, window.innerWidth * 0.75);
+    var progress = Math.max(0, Math.min(1, dx / span));
+    var target = Math.round(startLevel + progress * (FULL - startLevel));
+    if (target > level) {
+      level = target;
+      show(level);
+      bip();
+    } else if (target < level && progress === 0) {
+      // voltou o dedo ate o comeco: nao descarrega, fica onde encheu
+    }
+  }, { passive: false });
+
+  function endPointer(e) {
+    if (!dragging) return;
+    dragging = false;
+    var quick = Date.now() - downTime < 300;
+    if (!dragStarted && quick) {
+      var now = Date.now();
+      if (lastTapWasShort && now - lastTapUp < 400) {
+        lastTapWasShort = false;
+        lastTapUp = 0;
+        restart();               // toque duplo curto: reinicia invisivel
+        return;
+      }
+      lastTapWasShort = true;
+      lastTapUp = now;
+    } else {
+      lastTapWasShort = false;
+    }
+  }
+  stage.addEventListener("pointerup", endPointer);
+  stage.addEventListener("pointercancel", endPointer);
+
+  document.addEventListener("touchmove", function (e) { e.preventDefault(); }, { passive: false });
+  document.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", function () {
+      navigator.serviceWorker.register("sw.js").catch(function () {});
+    });
+  }
+})();
+</script>
+</body>
+</html>

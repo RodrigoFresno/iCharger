@@ -23,9 +23,47 @@
     -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
     touch-action: none; overscroll-behavior: none;
   }
+  /* ---- tela de entrada (couro preto estilo Hottrix) ---- */
+  #entry {
+    position: fixed; inset: 0;
+    background: #0a0a0a url("assets/leather.webp") center / cover no-repeat;
+    display: flex; flex-direction: column; align-items: center;
+  }
+  #entry::before {
+    content: ""; position: absolute; inset: 0;
+    background: rgba(0,0,0,.25); pointer-events: none;
+  }
+  #entry > * { position: relative; }
+  #title {
+    margin-top: 27vh;
+    font-family: "Arial Black", Arial, Helvetica, sans-serif;
+    font-weight: 900; letter-spacing: -0.02em;
+    font-size: min(12.6vw, 64px); line-height: 1;
+    color: #f5f5f5; white-space: nowrap;
+  }
+  #title .box {
+    background: #f0f0f0; color: #0a0a0a;
+    padding: 0.02em 0.08em 0.06em 0.04em; margin-left: 0.02em;
+  }
+  #entryBattery {
+    margin-top: 5vh; width: min(70vw, 420px);
+    aspect-ratio: 1056 / 516; display: block;
+    pointer-events: none; -webkit-user-drag: none;
+  }
+  #tapText {
+    margin-top: 6vh;
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: min(4.6vw, 23px); color: #aaaaaa;
+  }
+  #logo {
+    margin-top: auto; margin-bottom: 9vh;
+    width: min(32vw, 190px); display: block;
+    pointer-events: none; -webkit-user-drag: none;
+  }
+  /* ---- truque: tela preta pura, so a bateria ---- */
   #stage {
     position: fixed; inset: 0; background: #000;
-    display: flex; align-items: center; justify-content: center;
+    display: none; align-items: center; justify-content: center;
   }
   #battery {
     position: relative;
@@ -42,15 +80,24 @@
 </style>
 </head>
 <body>
+<div id="entry">
+  <div id="title">iCHAR<span class="box">GER</span></div>
+  <img id="entryBattery" src="assets/battery-05.png" alt="" draggable="false">
+  <div id="tapText">toque para entrar</div>
+  <img id="logo" src="assets/hottrix-logo.png" alt="" draggable="false">
+</div>
 <div id="stage"><div id="battery" aria-hidden="true"></div></div>
 <script>
 (function () {
   "use strict";
   var TOTAL = 17;          // BatteryBG_1..17
-  var RED = 2;             // indice do sprite vermelho quase vazio (BatteryBG_3)
-  var EMPTY = 0;           // BatteryBG_1
+  var RED = 2;             // BatteryBG_3: vermelho quase vazio
+  var EMPTY = 0;           // BatteryBG_1: zerada/morta
   var FULL = TOTAL - 1;    // BatteryBG_17
+  var DEATH_MS = 45000;    // sem tocar, zera em ~45s
 
+  var entry = document.getElementById("entry");
+  var stage = document.getElementById("stage");
   var box = document.getElementById("battery");
   var imgs = [];
   for (var i = 1; i <= TOTAL; i++) {
@@ -70,7 +117,7 @@
     shown = idx;
   }
 
-  // ---- audio nativo (destrava no gesto, sem WebAudio) ----
+  // ---- audio nativo (destrava no toque da entrada, sem WebAudio) ----
   function makeAudio(src) {
     var a = new Audio(src);
     a.preload = "auto";
@@ -89,8 +136,7 @@
       return p;
     } catch (e) { return null; }
   }
-  // um bip por nivel que sobe, no ritmo do dedo: rapido se arrastar
-  // rapido, devagar se devagar (limite tecnico de 30ms entre bips)
+  // um bip por nivel que sobe, no ritmo do dedo (limite tecnico 30ms)
   function bip(count) {
     bipPending += count;
     drainBips();
@@ -109,52 +155,7 @@
     };
     step();
   }
-
-  // ---- estado ----
-  var level = RED;          // nivel atual (indice de sprite)
-  var blinking = true;
-  var blinkOn = true;
-  var blinkTimer = null;
-  var audioUnlocked = false;
-  var entrySoundPending = true;
-
-  function startBlink() {
-    blinking = true;
-    blinkOn = true;
-    show(level);
-    clearInterval(blinkTimer);
-    blinkTimer = setInterval(function () {
-      if (!blinking) return;
-      blinkOn = !blinkOn;
-      show(blinkOn ? level : EMPTY);
-    }, 650);
-  }
-  function stopBlink() {
-    blinking = false;
-    clearInterval(blinkTimer);
-    blinkTimer = null;
-    show(level);
-  }
-
-  function restart() {
-    level = RED;
-    startBlink();
-    play(lowPower);
-  }
-
-  // barulhinho de aviso ao entrar; se o iOS barrar, toca no primeiro toque
-  show(RED);
-  startBlink();
-  var attempt = play(lowPower);
-  if (attempt && attempt.then) {
-    attempt.then(function () { entrySoundPending = false; audioUnlocked = true; })
-           .catch(function () { /* fica pendente pro primeiro toque */ });
-  }
-
-  function unlockAudio() {
-    if (audioUnlocked) return;
-    audioUnlocked = true;
-    // destrava os demais sons mudos dentro do gesto
+  function unlockBips() {
     bips.forEach(function (a) {
       var vol = a.volume;
       a.volume = 0;
@@ -163,22 +164,77 @@
                         .catch(function () { a.volume = vol; });
       else { a.pause(); a.volume = vol; }
     });
-    if (entrySoundPending) {
-      entrySoundPending = false;
-      play(lowPower);
-    }
   }
 
-  // ---- gesto: tocar parado nao faz nada; arrastar enche ----
+  // ---- estados: entrada -> morrendo (vermelho piscando) -> morta / carregando ----
+  var state = "entry";      // entry | dying | dead | charging
+  var level = RED;
+  var blinkOn = true;
+  var blinkTimer = null;
+  var deathTimer = null;
+
+  function startBlink() {
+    blinkOn = true;
+    show(level);
+    clearInterval(blinkTimer);
+    blinkTimer = setInterval(function () {
+      if (state !== "dying") return;
+      blinkOn = !blinkOn;
+      show(blinkOn ? level : EMPTY);
+    }, 650);
+  }
+  function stopBlink() {
+    clearInterval(blinkTimer);
+    blinkTimer = null;
+    show(level);
+  }
+  function cancelDeath() {
+    clearTimeout(deathTimer);
+    deathTimer = null;
+  }
+
+  function enterTrick() {
+    // toque na entrada: acaba a bateria verdinha, cai pro vermelho
+    // piscando na tela preta pura e faz o barulho de bateria acabando
+    state = "dying";
+    level = RED;
+    entry.style.display = "none";
+    stage.style.display = "flex";
+    unlockBips();
+    play(lowPower);
+    startBlink();
+    cancelDeath();
+    deathTimer = setTimeout(function () {
+      if (state !== "dying") return;
+      state = "dead";            // esperou demais: zerou, silencio
+      level = EMPTY;
+      stopBlink();
+      show(EMPTY);
+    }, DEATH_MS);
+  }
+
+  function backToEntry() {
+    state = "entry";
+    level = RED;
+    cancelDeath();
+    clearInterval(blinkTimer);
+    blinkTimer = null;
+    stage.style.display = "none";
+    entry.style.display = "flex";
+  }
+
+  entry.addEventListener("pointerdown", function (e) {
+    e.preventDefault();
+    if (state === "entry") enterTrick();
+  }, { passive: false });
+
+  // ---- gesto no truque: tocar parado nao faz nada; arrastar carrega ----
   var dragging = false, dragStarted = false;
   var startX = 0, startY = 0, startLevel = RED, downTime = 0;
   var lastTapUp = 0, lastTapWasShort = false;
 
-  var stage = document.getElementById("stage");
-
   stage.addEventListener("pointerdown", function (e) {
     e.preventDefault();
-    unlockAudio();
     dragging = true;
     dragStarted = false;
     startX = e.clientX; startY = e.clientY;
@@ -192,9 +248,13 @@
     var dx = e.clientX - startX;
     var dy = e.clientY - startY;
     if (!dragStarted) {
-      if (Math.hypot(dx, dy) <= 10) return;   // tremida/toque: nada acontece, piscar continua
+      if (Math.hypot(dx, dy) <= 10) return;   // tremida/toque: nada, piscar continua
       dragStarted = true;
-      if (blinking) stopBlink();
+      if (state === "dying" || state === "dead") {
+        state = "charging";
+        cancelDeath();
+        stopBlink();
+      }
     }
     var span = Math.max(160, window.innerWidth * 0.75);
     var progress = Math.max(0, Math.min(1, dx / span));
@@ -203,9 +263,7 @@
       var climbed = target - level;
       level = target;
       show(level);
-      bip(climbed);   // bip-bip por nivel; cheio, depois disso silencio
-    } else if (target < level && progress === 0) {
-      // voltou o dedo ate o comeco: nao descarrega, fica onde encheu
+      bip(climbed);   // bip-bip por nivel; carregou, depois silencio
     }
   }, { passive: false });
 
@@ -218,7 +276,7 @@
       if (lastTapWasShort && now - lastTapUp < 400) {
         lastTapWasShort = false;
         lastTapUp = 0;
-        restart();               // toque duplo curto: reinicia invisivel
+        backToEntry();           // toque duplo: volta pra tela de entrada
         return;
       }
       lastTapWasShort = true;

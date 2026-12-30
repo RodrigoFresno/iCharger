@@ -1,5 +1,5 @@
-// iCharger service worker v2 — cacheia pagina/sprites/icones; .wav passa direto pra rede.
-var CACHE = "icharger-v2";
+// iCharger service worker v3 — cacheia pagina/sprites/icones; .wav passa direto pra rede.
+var CACHE = "icharger-v3";
 var CORE = [
   "./",
   "./index.html",
@@ -8,7 +8,9 @@ var CORE = [
   "./assets/apple-touch-icon-180-v5.png",
   "./assets/apple-touch-icon-167-v5.png",
   "./assets/apple-touch-icon-152-v5.png",
-  "./assets/apple-touch-icon-120-v5.png"
+  "./assets/apple-touch-icon-120-v5.png",
+  "./assets/leather.webp",
+  "./assets/hottrix-logo.png"
 ];
 for (var i = 1; i <= 17; i++) {
   CORE.push("./assets/battery-" + (i < 10 ? "0" + i : i) + ".png");

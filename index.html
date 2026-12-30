@@ -23,16 +23,27 @@
     -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
     touch-action: none; overscroll-behavior: none;
   }
-  /* ---- truque: tela preta pura, so a bateria ---- */
+  /* ---- truque: tela preta pura, bateria na proporcao do iPhone ---- */
   #stage {
     position: fixed; inset: 0; background: #000;
-    display: flex; align-items: center; justify-content: center;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
   }
   #battery {
     position: relative;
-    width: min(94vw, calc(94vh * 1056 / 516));
+    width: min(72vw, calc(60vh * 1056 / 516));
     aspect-ratio: 1056 / 516;
   }
+  /* avisinho branco plugue -> raio da tela morta; espaco sempre
+     reservado pra bateria nao pular quando ele aparece/some */
+  #plug {
+    width: min(40vw, 52vh);
+    margin-top: 5vh;
+    visibility: hidden;
+    pointer-events: none;
+  }
+  #plug.on { visibility: visible; }
+  #plug svg { display: block; width: 100%; height: auto; }
   #battery img {
     position: absolute; inset: 0;
     width: 100%; height: 100%;
@@ -43,7 +54,23 @@
 </style>
 </head>
 <body>
-<div id="stage"><div id="battery" aria-hidden="true"></div></div>
+<div id="stage">
+  <div id="battery" aria-hidden="true"></div>
+  <div id="plug" aria-hidden="true">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 90">
+      <g fill="#fff">
+        <rect x="8" y="34" width="34" height="9" rx="4"/>
+        <rect x="8" y="52" width="34" height="9" rx="4"/>
+        <path d="M42 22 h26 a34 34 0 0 1 0 52 h-26 z"/>
+        <rect x="68" y="42" width="26" height="12" rx="3"/>
+      </g>
+      <g stroke="#fff" stroke-width="7" fill="none" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M128 48 h34"/><path d="M150 34 l14 14 -14 14"/>
+      </g>
+      <path fill="#fff" d="M238 4 L196 52 h30 L214 88 L272 36 h-34 z"/>
+    </svg>
+  </div>
+</div>
 <script>
 (function () {
   "use strict";
@@ -52,10 +79,12 @@
   var RED = 2;             // BatteryBG_3: vermelho quase vazio
   var EMPTY = 0;           // BatteryBG_1: zerada/morta
   var FULL = TOTAL - 1;    // BatteryBG_17
-  var DEATH_MS = 45000;    // sem tocar, zera em ~45s
+  var DEATH_MS = 40000;    // sem tocar, zera em ~40s (video)
 
   var stage = document.getElementById("stage");
   var box = document.getElementById("battery");
+  var plug = document.getElementById("plug");
+  function setPlug(on) { plug.classList.toggle("on", !!on); }
   var imgs = [];
   for (var i = 1; i <= TOTAL; i++) {
     var img = document.createElement("img");
@@ -170,7 +199,7 @@
       if (state !== "dying") return;
       blinkOn = !blinkOn;
       show(blinkOn ? level : EMPTY);
-    }, 650);
+    }, 1150);   // ritmo do piscar no video
   }
   function stopBlink() {
     clearInterval(blinkTimer);
@@ -187,13 +216,14 @@
     // piscando na tela preta pura e faz o barulho de bateria acabando
     state = "dying";
     level = RED;
+    setPlug(true);   // avisinho branco plugue -> raio embaixo
     unlockAudio();
     play(lowPower);
     startBlink();
     cancelDeath();
     deathTimer = setTimeout(function () {
       if (state !== "dying") return;
-      state = "dead";            // esperou demais: zerou, silencio
+      state = "dead";            // zerou: silencio, avisinho continua
       level = EMPTY;
       stopBlink();
       show(EMPTY);
@@ -203,6 +233,7 @@
   function backToEntry() {
     state = "entry";
     level = GREEN;
+    setPlug(false);
     cancelDeath();
     clearInterval(blinkTimer);
     blinkTimer = null;
@@ -245,6 +276,7 @@
       var climbed = target - level;
       level = target;
       show(level);
+      if (level >= GREEN) setPlug(false);  // saiu do vermelho pro verde: some
       bip(climbed);   // bip-bip por nivel; carregou, depois silencio
     }
   }, { passive: false });

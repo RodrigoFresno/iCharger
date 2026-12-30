@@ -31,13 +31,13 @@
   }
   #battery {
     position: relative;
-    width: min(80vw, calc(67vh * 1056 / 516));
+    width: min(88vw, calc(74vh * 1056 / 516));
     aspect-ratio: 1056 / 516;
   }
   /* avisinho branco plugue -> raio da tela morta; espaco sempre
      reservado pra bateria nao pular quando ele aparece/some */
   #plug {
-    width: min(44vw, 58vh);
+    width: min(48vw, 63vh);
     aspect-ratio: 170 / 48;
     margin-top: 5vh;
     visibility: hidden;
@@ -263,7 +263,7 @@
         stopBlink();
       }
     }
-    var span = Math.max(160, window.innerWidth * 0.75);
+    var span = Math.max(140, window.innerWidth * 0.55);
     var progress = Math.max(0, Math.min(1, dx / span));
     var target = Math.round(startLevel + progress * (FULL - startLevel));
     if (target > level) {
